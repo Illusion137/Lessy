@@ -19,13 +19,21 @@
   "type": "commonjs",
   "main": "index.js",
   "scripts": {
+    "start": "ts-node main.ts",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "dependencies": {
     "@eslint/js": "^10.0.1",
-    "@sumi137/native": "^1.0.1",
+    "@sumi137/native": "^1.0.2",
     "eslint-config-prettier": "^10.1.8",
     "globals": "^17.4.0",
+    "luxon": "^3.7.2",
+    "node-cron": "^4.2.1",
     "typescript-eslint": "^8.57.2"
+  },
+  "devDependencies": {
+    "@types/luxon": "^3.7.1",
+    "ts-node": "^10.9.2",
+    "typescript": "^6.0.2"
   }
 }

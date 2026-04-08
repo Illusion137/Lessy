@@ -1,6 +1,10 @@
 {
 	"lib": ["ESNext"],
 	"exclude": ["node_modules"],
+	"ts-node": {
+		"transpileOnly": true,
+		"skipLibCheck": true
+	},
 	"compilerOptions": {
 		"jsx": "react-native",
 		"strict": true,
@@ -12,6 +16,7 @@
 		"module": "commonjs",
 		"resolveJsonModule": true,
 		"sourceMap": true,
+		"rootDir": ".",
 		"outDir": "dist",
 		"noUnusedLocals": false,
 		"noUnusedParameters": true,

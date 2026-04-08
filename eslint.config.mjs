@@ -20,6 +20,7 @@ export default [
 	},
 	{
 		rules: {
+			"@typescript-eslint/no-unsafe-return": "off",
 			"@typescript-eslint/only-throw-error": "error",
 			"@typescript-eslint/no-namespace": "off",
 			"@typescript-eslint/no-explicit-any": "off",

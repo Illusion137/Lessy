@@ -1,0 +1,20 @@
+[Unit]
+Description=Lessy Bus Tracker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=lessy
+WorkingDirectory=/opt/lessy
+ExecStart=/usr/bin/node -r ts-node/register main.ts
+Restart=always
+RestartSec=5
+Environment=NODE_ENV=production
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=lessy
+
+[Install]
+WantedBy=multi-user.target

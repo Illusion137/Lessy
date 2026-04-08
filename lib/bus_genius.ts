@@ -2,7 +2,7 @@ import { encode_params } from "@sumi137/native/common/utils/fetch_util";
 import rozfetch from "@sumi137/native/common/rozfetch";
 import type { BusGeniusRoutes } from "./types/BusGeniusRoutes";
 export namespace BusGenius {
-    export async function routes() {
+    export async function get_routes() {
         const params = {
             routes: ["12", "13", "18", "145", "248"],
             updateAnnouncements: false
