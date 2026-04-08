@@ -17,12 +17,12 @@ fi
 
 # Create a dedicated user (no login shell)
 if ! id "lessy" &> /dev/null; then
-    useradd -r -s /usr/sbin/nologin lessy
+    useradd -r -d /opt/lessy -s /usr/sbin/nologin lessy
 fi
 
-# Copy project to /opt/lessy
+# Sync project to /opt/lessy (exclude .git, node_modules, .env)
 mkdir -p /opt/lessy
-cp -r . /opt/lessy/
+rsync -a --delete --exclude='.git' --exclude='node_modules' --exclude='.env' . /opt/lessy/
 chown -R lessy:lessy /opt/lessy
 
 # Install dependencies
@@ -33,7 +33,7 @@ sudo -u lessy yarn install --production=false
 cp /opt/lessy/lessy.service /etc/systemd/system/lessy.service
 systemctl daemon-reload
 systemctl enable lessy
-systemctl start lessy
+systemctl restart lessy
 
 echo ""
 echo "Lessy is running! Useful commands:"
