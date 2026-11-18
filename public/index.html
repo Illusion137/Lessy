@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#ffffff">
+    <title>Lessy</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <main class="app">
+        <section class="map-area">
+            <div id="map" aria-label="Bus map"></div>
+
+            <div class="status" id="status" role="status">
+                <span class="status-dot"></span>
+                <span class="status-text">Loading…</span>
+            </div>
+
+            <aside class="sheet" id="sheet" hidden>
+                <button class="sheet-close" id="sheet-close" aria-label="Close details">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+                </button>
+                <div class="sheet-body" id="sheet-body"></div>
+            </aside>
+        </section>
+
+        <footer class="timebar">
+            <div class="timebar-row">
+                <button class="now-button" id="now-button" aria-pressed="true">Now</button>
+                <div class="readout" id="readout"><strong>Live</strong></div>
+            </div>
+            <input class="slider" id="slider" type="range" min="0" max="1200" step="1" value="0" aria-label="Look ahead in time">
+            <div class="ticks" aria-hidden="true">
+                <span>now</span><span>5 min</span><span>10 min</span><span>15 min</span><span>20 min</span>
+            </div>
+        </footer>
+    </main>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+    <script src="app.js"></script>
+</body>
+</html>

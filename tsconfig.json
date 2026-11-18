@@ -1,10 +1,7 @@
 {
 	"lib": ["ESNext"],
-	"exclude": ["node_modules"],
-	"ts-node": {
-		"transpileOnly": true,
-		"skipLibCheck": true
-	},
+	"exclude": ["node_modules", "lib-origin"],
+	"include": ["src/**/*.ts", "drizzle.config.ts"],
 	"compilerOptions": {
 		"jsx": "react-native",
 		"strict": true,
@@ -28,6 +25,20 @@
 		"skipLibCheck": true,
 		"allowJs": true,
 		"allowSyntheticDefaultImports": true,
-		"allowImportingTsExtensions": true
+		"allowImportingTsExtensions": true,
+		"paths": {
+			"@native/*": ["./lib-origin/roze/native/*"],
+			"@lib/*": ["./lib-origin/roze/lib/*"],
+			"@roze/*": ["./lib-origin/roze/src/*", "./roze/*"],
+			"@origin/*": ["./lib-origin/origin/src/*"],
+			"@lutz/*": ["./lib-origin/lutz/src/*"],
+			"@sosu/*": ["./lib-origin/sosu/src/*"],
+			"@illusive/*": ["./lib-origin/Illusive/src/*"],
+			"@illusicord/*": ["./lib-origin/illusicord/src/*"],
+			"@common/*": ["./lib-origin/common/*"],
+			"@admin/*": ["./lib-origin/admin/*"],
+			"@sample/*": ["./lib-origin/sample/*"],
+			"@lessy/*": ["./lib-origin/lessy/*"]
+		}
 	}
 }
