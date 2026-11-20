@@ -38,7 +38,7 @@ async function main() {
 
     app.get('/routes', async (_req, res) => {
         const { routes } = await predictor.network(new Date());
-        res.json({ routes: routes.map(({ id, source, name, color, loop, path }) => ({ id, source, name, color, loop, path })) });
+        res.json({ routes: routes.map(({ id, source, name, color, loop, path, cumulative_m, length_m }) => ({ id, source, name, color, loop, path, cumulative_m, length_m })) });
     });
 
     app.get('/timeline', async (_req, res) => {

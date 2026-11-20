@@ -21,6 +21,7 @@
   "scripts": {
     "start": "tsx --require ./native_shim.cjs src/index.ts",
     "dev": "tsx watch --require ./native_shim.cjs src/index.ts",
+    "backtest": "tsx --require ./native_shim.cjs src/backtest.ts",
     "db:generate": "drizzle-kit generate",
     "check-types": "tsc --noEmit",
     "test": "echo \"Error: no test specified\" && exit 1"
@@ -37,6 +38,7 @@
     "drizzle-orm": "^0.45.1",
     "eslint-config-prettier": "^10.1.8",
     "express": "^5.2.1",
+    "fflate": "^0.8.3",
     "globals": "^17.4.0",
     "googlevideo": "4.1.1",
     "luxon": "^3.7.2",

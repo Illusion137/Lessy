@@ -8,6 +8,8 @@ const POLL_MS = 2_000;
 const CORRECTION_MS = 2_000;
 const SOURCE_LABEL = { busgenius: 'BusGenius', mountain_line: 'Mountain Line' };
 const FALLBACK_COLOR = { busgenius: '#1d6fd8', mountain_line: '#860000' };
+// Stops of the other service this close share a curb (e.g. Gabaldon / Knoles SB), so they open as one stop.
+const SHARED_STOP_M = 40;
 const ARROW_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 17-7-4-7 4z"/></svg>';
 
 const state = {
@@ -17,6 +19,7 @@ const state = {
     frames: [],                 // Map("source:id" -> frame bus) per frame
     live_buses: new Map(),      // "source:id" -> live bus
     stops: new Map(),           // "source:id" -> predicted stop
+    stop_groups: new Map(),     // "source:id" -> [that stop, then other services' stops sharing its curb]
     received_age_s: 0,          // how old the data was (server clock) when it arrived
     received_at: 0,             // performance.now() at arrival
     slider_s: 0,
@@ -63,6 +66,35 @@ function route_name(source, route_id) {
     return route_id !== undefined ? `Route ${route_id}` : SOURCE_LABEL[source];
 }
 
+// A route the bus can be placed on by distance along it (Mountain Line reports that distance).
+function path_route(key) {
+    const live = state.live_buses.get(key);
+    const route = live && route_of(live.source, live.route_id);
+    return route?.cumulative_m?.length === route?.path.length && route.path.length > 1 ? route : undefined;
+}
+
+// Signed metres from a to b along the route, the short way round on a loop.
+function path_delta(route, a, b) {
+    const delta = b - a;
+    if (!route.loop) return delta;
+    return ((delta + route.length_m * 1.5) % route.length_m) - route.length_m / 2;
+}
+
+function point_on_route(route, distance) {
+    const { path, cumulative_m: cumulative, length_m: length } = route;
+    const d = route.loop ? ((distance % length) + length) % length : clamp(distance, 0, length);
+    let lo = 0, hi = cumulative.length - 1;
+    while (hi - lo > 1) {
+        const mid = (lo + hi) >> 1;
+        if (cumulative[mid] <= d) lo = mid; else hi = mid;
+    }
+    const span = cumulative[hi] - cumulative[lo];
+    const t = span > 0 ? (d - cumulative[lo]) / span : 0;
+    const a = path[lo], b = path[hi];
+    const heading = Math.atan2((b.lon - a.lon) * Math.cos(a.lat * Math.PI / 180), b.lat - a.lat) * 180 / Math.PI;
+    return { lat: lerp(a.lat, b.lat, t), lon: lerp(a.lon, b.lon, t), heading_deg: (heading + 360) % 360, path_distance_m: d };
+}
+
 function color_for(source, route_id) {
     return route_of(source, route_id)?.color || state.source_colors[source] || FALLBACK_COLOR[source];
 }
@@ -71,12 +103,6 @@ function load_level(ratio) {
     if (ratio < 0.4) return { color: 'var(--load-low)', label: 'Plenty of room' };
     if (ratio < 0.75) return { color: 'var(--load-mid)', label: 'Filling up' };
     return { color: 'var(--load-high)', label: 'Crowded' };
-}
-
-function load_html(passengers, capacity, big = false) {
-    const ratio = capacity > 0 ? clamp(passengers / capacity, 0, 1) : 0;
-    const level = load_level(ratio);
-    return `<span class="load${big ? ' load-big' : ''}" title="${escape_html(level.label)}"><span class="load-bar"><i style="width:${Math.round(ratio * 100)}%;--load:${level.color}"></i></span></span>`;
 }
 
 function format_offset(seconds) {
@@ -91,10 +117,6 @@ function format_clock(date) {
 function format_eta(minutes) {
     if (minutes < 0.75) return { text: 'Due', due: true };
     return { text: `${Math.round(minutes)} min`, due: false };
-}
-
-function compass(deg) {
-    return ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round((((deg % 360) + 360) % 360) / 45) % 8];
 }
 
 // Seconds after the timeline's base (its live fetch) that the view represents.
@@ -139,16 +161,30 @@ function draw_routes(routes) {
     if (bounds.isValid()) map.fitBounds(bounds, { padding: [24, 24] });
 }
 
+function group_stops() {
+    state.stop_groups = new Map();
+    for (const [key, stop] of state.stops) {
+        const here = L.latLng(stop.lat, stop.lon);
+        const shared = [...state.stops.values()].filter(other => other.source !== stop.source && here.distanceTo([other.lat, other.lon]) <= SHARED_STOP_M);
+        state.stop_groups.set(key, [stop, ...shared]);
+    }
+}
+
+function stop_group(key) {
+    return state.stop_groups.get(key) ?? [state.stops.get(key)].filter(Boolean);
+}
+
 function draw_stops() {
     for (const [key, stop] of state.stops) {
         let marker = stop_markers.get(key);
         if (marker === undefined) {
-            marker = L.circleMarker([stop.lat, stop.lon], { radius: 7, weight: 3, fillColor: '#fff', fillOpacity: 1, bubblingMouseEvents: false })
+            marker = L.circleMarker([stop.lat, stop.lon], { radius: 5, weight: 2.5, fillColor: '#fff', fillOpacity: 1, bubblingMouseEvents: false })
                 .on('click', () => select({ type: 'stop', key }))
-                .bindTooltip(escape_html(stop.name), { direction: 'top', offset: [0, -6] })
+                .bindTooltip('', { direction: 'top', offset: [0, -6] })
                 .addTo(stop_layer);
             stop_markers.set(key, marker);
         }
+        marker.setTooltipContent(stop_group(key).map(member => escape_html(member.name)).join('<br>'));
         style_stop(key);
     }
     for (const [key, marker] of stop_markers) {
@@ -160,9 +196,9 @@ function style_stop(key) {
     const stop = state.stops.get(key);
     const marker = stop_markers.get(key);
     if (!stop || !marker) return;
-    const selected = state.selected?.type === 'stop' && state.selected.key === key;
+    const selected = state.selected?.type === 'stop' && stop_group(state.selected.key).some(member => key_of(member) === key);
     const color = color_for(stop.source, stop.route_id);
-    marker.setStyle({ color, radius: selected ? 10 : 7, fillColor: selected ? color : '#fff' });
+    marker.setStyle({ color, radius: selected ? 8 : 5, fillColor: selected ? color : '#fff' });
     if (selected) marker.bringToFront();
 }
 
@@ -172,8 +208,8 @@ function bus_marker(key, bus) {
     const live = state.live_buses.get(key);
     const icon = L.divIcon({
         className: 'bus-icon',
-        iconSize: [30, 30],
-        iconAnchor: [15, 15],
+        iconSize: [26, 26],
+        iconAnchor: [13, 13],
         html: `<div class="bus" style="--c:${color_for(bus.source, live?.route_id)}"><div class="bus-arrow">${ARROW_SVG}</div><span class="bus-label">${escape_html(bus.id)}</span></div>`
     });
     marker = L.marker([bus.lat, bus.lon], { icon, keyboard: true, title: `Bus ${bus.id}`, zIndexOffset: 1000 })
@@ -195,7 +231,12 @@ function positions_at(offset_s) {
     for (const key of new Set([...frames[i].keys(), ...frames[j].keys()])) {
         const a = frames[i].get(key);
         const b = frames[j].get(key);
-        if (a && b) {
+        const route = path_route(key);
+        if (a && b && route && a.path_distance_m != null && b.path_distance_m != null) {
+            // Between frames, slide along the route rather than cutting across corners.
+            const along = point_on_route(route, a.path_distance_m + path_delta(route, a.path_distance_m, b.path_distance_m) * t);
+            positions.set(key, { ...a, ...along, passenger_count: lerp(a.passenger_count, b.passenger_count, t) });
+        } else if (a && b) {
             positions.set(key, {
                 ...a,
                 lat: lerp(a.lat, b.lat, t),
@@ -219,16 +260,15 @@ function draw_buses() {
     for (const [key, target] of targets) {
         // Fade the old drawn-vs-new gap out while the bus keeps following its new path.
         const offset = remaining > 0 ? correction.offsets.get(key) : undefined;
-        const pos = offset
-            ? { ...target, lat: target.lat + offset.lat * remaining, lon: target.lon + offset.lon * remaining, heading_deg: target.heading_deg + offset.heading * remaining }
-            : target;
+        const route = path_route(key);
+        let pos = target;
+        if (offset?.path !== undefined && route) pos = { ...target, ...point_on_route(route, target.path_distance_m + offset.path * remaining) };
+        else if (offset) pos = { ...target, lat: target.lat + offset.lat * remaining, lon: target.lon + offset.lon * remaining, heading_deg: target.heading_deg + offset.heading * remaining };
         const marker = bus_marker(key, pos);
         marker.setLatLng([pos.lat, pos.lon]);
         const element = marker.getElement();
         if (element) {
-            const ratio = (state.live_buses.get(key)?.capacity ?? 0) > 0 ? pos.passenger_count / state.live_buses.get(key).capacity : 0;
             const body = element.firstElementChild;
-            body.style.setProperty('--load', load_level(ratio).color);
             body.classList.toggle('selected', state.selected?.type === 'bus' && state.selected.key === key);
             body.firstElementChild.style.transform = `rotate(${pos.heading_deg}deg)`;
         }
@@ -255,36 +295,55 @@ function arrivals_at(stop, offset_s) {
         .filter(arrival => arrival.eta >= -0.1);
 }
 
-function stop_view(stop, offset_s) {
-    const arrivals = arrivals_at(stop, offset_s);
-    const shifted = stop.minutes_until_bus !== null ? stop.minutes_until_bus - offset_s / 60 : null;
-    const next = shifted !== null && shifted >= 0 ? shifted : arrivals[0]?.eta ?? null;
-    const color = color_for(stop.source, stop.route_id);
+function dot(color) {
+    return `<span class="dot" style="--c:${color}"></span>`;
+}
+
+function aboard_html(passengers, capacity) {
+    const level = load_level(capacity > 0 ? passengers / capacity : 0);
+    const crowded = capacity > 0 && passengers / capacity >= 0.75;
+    return `${Math.round(passengers)}/${capacity} aboard${crowded ? ` · <span class="crowded">${escape_html(level.label)}</span>` : ''}`;
+}
+
+// One panel for a stop and any other service's stops at the same curb: every bus coming, soonest first.
+function stop_view(group, offset_s) {
+    const [stop] = group;
+    const arrivals = group.flatMap(member => arrivals_at(member, offset_s)).sort((a, b) => a.eta - b.eta);
+    const nexts = group.map(member => {
+        const shifted = member.minutes_until_bus !== null ? member.minutes_until_bus - offset_s / 60 : null;
+        return shifted !== null && shifted >= 0 ? shifted : arrivals_at(member, offset_s)[0]?.eta ?? null;
+    }).filter(next => next !== null);
+    const next = nexts.length > 0 ? Math.min(...nexts) : null;
+    const waiting = Math.round(group.reduce((sum, member) => sum + (member.predicted_waiting ?? 0), 0));
     const at = new Date(Date.now() + state.slider_s * 1000);
+    const services = group.map(member => {
+        const detail = member === stop ? (member.route_id ? route_name(member.source, member.route_id) : '') : member.name !== stop.name ? member.name : '';
+        return `<span class="service">${dot(color_for(member.source, member.route_id))}<span>${escape_html(SOURCE_LABEL[member.source])}${detail ? ` <span class="muted">· ${escape_html(detail)}</span>` : ''}</span></span>`;
+    }).join('');
 
     const rows = arrivals.slice(0, 8).map(arrival => {
         const eta = format_eta(arrival.eta);
         const arrive_clock = format_clock(new Date(at.getTime() + Math.max(0, arrival.eta) * 60_000));
         return `<li><button class="row" data-bus="${escape_html(`${arrival.source}:${arrival.bus_id}`)}">
-            <span class="row-badge" style="--c:${color_for(arrival.source, arrival.route_id)}">${escape_html(arrival.bus_id)}</span>
+            ${dot(color_for(arrival.source, arrival.route_id))}
             <span class="row-main">
                 <span class="row-title">${escape_html(route_name(arrival.source, arrival.route_id))}</span>
-                <span class="row-sub">${load_html(arrival.passenger_count, arrival.capacity)} ${Math.round(arrival.passenger_count)}/${arrival.capacity}</span>
+                <span class="row-sub">Bus ${escape_html(arrival.bus_id)} · ${aboard_html(arrival.passenger_count, arrival.capacity)}</span>
             </span>
             <span class="row-eta"><strong class="${eta.due ? 'due' : ''}">${eta.text}</strong><span>${arrive_clock}</span></span>
         </button></li>`;
     }).join('');
 
     return `
-        <div class="eyebrow"><span class="swatch" style="--c:${color}"></span>${escape_html(SOURCE_LABEL[stop.source])}${stop.route_id ? ` · ${escape_html(route_name(stop.source, stop.route_id))}` : ''}</div>
         <h2 class="title">${escape_html(stop.name)}</h2>
-        <div class="stats">
-            <div class="stat"><div class="stat-label">Next bus</div><div class="stat-value">${next === null ? '—' : format_eta(next).text}</div></div>
-            <div class="stat"><div class="stat-label">Likely waiting</div><div class="stat-value">${stop.predicted_waiting === null ? '—' : `~${Math.round(stop.predicted_waiting)} <small>people</small>`}</div></div>
+        <p class="subtitle">${services}</p>
+        <div class="summary">
+            <span class="summary-value">${next === null ? '—' : format_eta(next).text}</span>
+            <span class="summary-label">${next === null ? 'No bus expected soon' : format_eta(next).due ? 'next bus is arriving' : 'until the next bus'}${waiting >= 1 ? ` · about ${waiting} ${waiting === 1 ? 'person' : 'people'} usually waiting` : ''}</span>
         </div>
-        <h3 class="section-title">Upcoming buses</h3>
+        <h3 class="section-title">Arriving</h3>
         ${rows ? `<ul class="list">${rows}</ul>` : '<p class="empty">No buses expected in the next 20 minutes.</p>'}
-        ${state.slider_s > 0 ? `<p class="note">As of ${format_clock(at)} (${format_offset(state.slider_s)} from now).</p>` : ''}`;
+        ${state.slider_s > 0 ? `<p class="note">Predicted for ${format_clock(at)}, ${format_offset(state.slider_s)} from now.</p>` : ''}`;
 }
 
 function bus_view(key, offset_s) {
@@ -292,10 +351,10 @@ function bus_view(key, offset_s) {
     const live = state.live_buses.get(key);
     if (!pos && !live) return '<p class="empty">This bus is no longer on the map.</p>';
     const bus = { ...live, ...pos };
-    const color = color_for(bus.source, live?.route_id);
     const capacity = live?.capacity ?? 0;
     const passengers = bus.passenger_count ?? 0;
-    const level = load_level(capacity > 0 ? passengers / capacity : 0);
+    const ratio = capacity > 0 ? clamp(passengers / capacity, 0, 1) : 0;
+    const level = load_level(ratio);
 
     const next_stops = [];
     for (const stop of state.stops.values()) {
@@ -306,31 +365,27 @@ function bus_view(key, offset_s) {
     next_stops.sort((a, b) => a.eta - b.eta);
     const rows = next_stops.slice(0, 6).map(({ stop, eta }) => {
         const formatted = format_eta(eta);
-        return `<li><button class="row" data-stop="${escape_html(key_of(stop))}">
-            <span class="swatch" style="--c:${color_for(stop.source, stop.route_id)}"></span>
+        return `<li><button class="row row-plain" data-stop="${escape_html(key_of(stop))}">
             <span class="row-main"><span class="row-title">${escape_html(stop.name)}</span></span>
             <span class="row-eta"><strong class="${formatted.due ? 'due' : ''}">${formatted.text}</strong></span>
         </button></li>`;
     }).join('');
 
     const updated = live?.last_updated ? Math.max(0, Math.round((Date.now() - new Date(live.last_updated).getTime()) / 1000)) : null;
-    const status = !pos ? 'Not expected on the road at this time' : state.slider_s > 0 ? `Predicted position, ${format_offset(state.slider_s)}` : 'Live position';
+    const when = !pos ? 'Not expected on the road at this time.' : state.slider_s > 0 ? `Predicted position, ${format_offset(state.slider_s)} from now.` : updated !== null ? `Live position, reported ${updated}s ago.` : 'Live position.';
 
     return `
-        <div class="eyebrow"><span class="swatch" style="--c:${color}"></span>${escape_html(SOURCE_LABEL[bus.source])} · ${escape_html(route_name(bus.source, live?.route_id))}</div>
         <h2 class="title">Bus ${escape_html(bus.id)}</h2>
-        <div class="stats">
-            <div class="stat" style="grid-column: span 2">
-                <div class="stat-label">${escape_html(level.label)}</div>
-                <div class="stat-value">${Math.round(passengers)} <small>/ ${capacity} passengers</small></div>
-                ${load_html(passengers, capacity, true)}
-            </div>
-            <div class="stat"><div class="stat-label">Heading</div><div class="stat-value">${pos ? compass(pos.heading_deg) : '—'}</div></div>
-            <div class="stat"><div class="stat-label">Speed</div><div class="stat-value">${live?.speed_mph !== undefined ? `${Math.round(live.speed_mph)} <small>mph</small>` : '—'}</div></div>
-        </div>
+        <p class="subtitle"><span class="service">${dot(color_for(bus.source, live?.route_id))}<span>${escape_html(SOURCE_LABEL[bus.source])} <span class="muted">· ${escape_html(route_name(bus.source, live?.route_id))}</span></span></span></p>
+        <dl class="facts">
+            <div><dt>Passengers</dt><dd>${Math.round(passengers)}<small> / ${capacity}</small></dd></div>
+            <div><dt>Speed</dt><dd>${live?.speed_mph !== undefined ? `${Math.round(live.speed_mph)}<small> mph</small>` : '—'}</dd></div>
+            <div><dt>Load</dt><dd class="load-text" style="--load:${level.color}">${escape_html(level.label)}</dd></div>
+        </dl>
+        <div class="meter" role="img" aria-label="${Math.round(ratio * 100)}% full"><i style="width:${Math.round(ratio * 100)}%;--load:${level.color}"></i></div>
         <h3 class="section-title">Next stops</h3>
         ${rows ? `<ul class="list">${rows}</ul>` : '<p class="empty">No upcoming stops predicted.</p>'}
-        <p class="note">${escape_html(status)}${updated !== null && state.slider_s === 0 ? ` · reported ${updated}s ago` : ''}</p>`;
+        <p class="note">${escape_html(when)}</p>`;
 }
 
 function render_sheet() {
@@ -345,7 +400,7 @@ function render_sheet() {
     if (selection.type === 'stop') {
         const stop = state.stops.get(selection.key);
         if (!stop) return select(null);
-        html = stop_view(stop, offset_s);
+        html = stop_view(stop_group(selection.key), offset_s);
     } else {
         html = bus_view(selection.key, offset_s);
     }
@@ -377,7 +432,11 @@ function start_correction() {
     const offsets = new Map();
     for (const [key, shown] of state.displayed) {
         const target = targets.get(key);
-        if (target) offsets.set(key, { lat: shown.lat - target.lat, lon: shown.lon - target.lon, heading: ((shown.heading_deg - target.heading_deg + 540) % 360) - 180 });
+        if (!target) continue;
+        const route = path_route(key);
+        // Route-bound buses close the gap along the route, so they never leave it.
+        if (route && shown.path_distance_m != null && target.path_distance_m != null) offsets.set(key, { path: path_delta(route, target.path_distance_m, shown.path_distance_m) });
+        else offsets.set(key, { lat: shown.lat - target.lat, lon: shown.lon - target.lon, heading: ((shown.heading_deg - target.heading_deg + 540) % 360) - 180 });
     }
     state.correction = { offsets, start: performance.now() };
 }
@@ -434,6 +493,7 @@ function apply_timeline(timeline, server_time) {
     state.frames = timeline.frames.map(frame => new Map(frame.buses.map(bus => [key_of(bus), bus])));
     state.live_buses = new Map(timeline.buses.map(bus => [key_of(bus), bus]));
     state.stops = new Map(timeline.stops.map(stop => [key_of(stop), stop]));
+    group_stops();
     el.slider.max = String(timeline.horizon_s);
     draw_stops();
     if (!fresh) start_correction();

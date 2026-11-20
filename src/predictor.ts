@@ -12,7 +12,7 @@ export const TIMELINE_HORIZON_S = Analyzer.NEAR_TERM_MINUTES * 60;
 
 export interface TimelineFrame {
     offset_s: number;
-    buses: Pick<Lessy.Bus, 'id' | 'source' | 'lat' | 'lon' | 'heading_deg' | 'passenger_count'>[];
+    buses: Pick<Lessy.Bus, 'id' | 'source' | 'lat' | 'lon' | 'heading_deg' | 'passenger_count' | 'path_distance_m'>[];
 };
 
 export interface Timeline {
@@ -106,7 +106,7 @@ export class Predictor {
             const buses = Analyzer.predict_buses_with(context, new Date(base.getTime() + offset_s * 1000));
             frames.push({
                 offset_s,
-                buses: buses.map(({ id, source, lat, lon, heading_deg, passenger_count }) => ({ id, source, lat, lon, heading_deg, passenger_count }))
+                buses: buses.map(({ id, source, lat, lon, heading_deg, passenger_count, path_distance_m }) => ({ id, source, lat, lon, heading_deg, passenger_count, path_distance_m }))
             });
         }
         return {
